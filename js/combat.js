@@ -14,18 +14,39 @@ export class CombatSystem {
         this.comboTimer = 0;
         this.comboTimeout = comboTimeout; // 秒内再次命中维持连击
         this.comboDamageBonus = 0; // 额外伤害
+        this.comboDecayTimer = 0;  // 连击衰减计时器（每X秒减少1）
+        this.comboDecayInterval = 2.0; // 每2秒衰减1点连击
+        this.lastHitOpponents = []; // 本帧被玩家命中的对手列表
     }
 
     update(dt, player, opponents) {
         this.playerHit = false;
         this.playerDealtHit = false;
+        this.lastHitOpponents = []; // 重置本帧命中列表
 
-        // 连击计时器
+        // 连击衰减机制：5秒内不命中，连击数逐渐下降
         if (this.comboTimer > 0) {
             this.comboTimer -= dt;
             if (this.comboTimer <= 0) {
-                this.comboCount = 0;
-                this.comboDamageBonus = 0;
+                // 开始衰减阶段
+                this.comboDecayTimer += dt;
+                if (this.comboDecayTimer >= this.comboDecayInterval && this.comboCount > 0) {
+                    this.comboCount--;
+                    this.comboDamageBonus = Math.max(0, this.comboCount * 8);
+                    this.comboDecayTimer = 0;
+                }
+            }
+        } else {
+            // 连击计时器已耗尽，开始衰减阶段
+            if (this.comboCount > 0) {
+                this.comboDecayTimer += dt;
+                if (this.comboDecayTimer >= this.comboDecayInterval) {
+                    this.comboCount = Math.max(0, this.comboCount - 1);
+                    this.comboDamageBonus = Math.max(0, this.comboCount * 8);
+                    this.comboDecayTimer = 0; // 重置以进行下一轮衰减
+                }
+            } else {
+                this.comboDecayTimer = 0;
             }
         }
 
@@ -37,15 +58,15 @@ export class CombatSystem {
             }
         }
 
-        // 玩家攻击对手
-        if (player.isAttacking && player.attackTimer > 0.15) {
+        // 玩家攻击对手（在整个攻击动画窗口内检测）
+        if (player.isAttacking && player.attackTimer > 0) {
             for (const opp of opponents) {
                 if (opp.crashed || opp.finished) continue;
                 if (this._checkAttackHit(player, opp, player.attackSide)) {
-                    // 连击加成
+                    // 连击加成（增强：每连击+8伤害，最多+40）
                     this.comboCount++;
                     this.comboTimer = this.comboTimeout;
-                    this.comboDamageBonus = Math.min(this.comboCount * 5, 30); // 每连击+5伤害，最多+30
+                    this.comboDamageBonus = Math.min(this.comboCount * 8, 40);
                     const totalDamage = Math.floor((CONFIG.ATTACK_DAMAGE + this.comboDamageBonus) * this.playerAttackMult);
 
                     opp.takeDamage(totalDamage, player.attackSide);
@@ -59,17 +80,18 @@ export class CombatSystem {
                         timer: 0.5,
                         text: hitText
                     });
-                    player.attackTimer = 0.1;
+                    this.lastHitOpponents.push(opp); // 记录被命中的对手
+                    player.attackTimer = 0; // 重置计时器，停止后续检测
                     this.playerDealtHit = true;
                     break;
                 }
             }
         }
 
-        // 对手攻击玩家
+        // 对手攻击玩家（在整个攻击动画窗口内检测）
         for (const opp of opponents) {
             if (opp.crashed || opp.finished) continue;
-            if (opp.isAttacking && opp.attackTimer > 0.15) {
+            if (opp.isAttacking && opp.attackTimer > 0) {
                 if (this._checkAttackHit(opp, player, opp.attackSide)) {
                     player.takeDamage(
                         Math.floor(CONFIG.ATTACK_DAMAGE * 0.4 * this.playerDamageReduction),
@@ -80,12 +102,14 @@ export class CombatSystem {
                         timer: 0.3,
                         text: '受击!'
                     });
-                    opp.attackTimer = 0.1;
+                    opp.attackTimer = 0; // 重置计时器
                     this.playerHit = true;
-                    // 被击中打断连击
-                    this.comboCount = 0;
-                    this.comboTimer = 0;
-                    this.comboDamageBonus = 0;
+                    // 被击中减少连击（从清零改为减3，保留部分积累）
+                    this.comboCount = Math.max(0, this.comboCount - 3);
+                    this.comboDamageBonus = Math.max(0, this.comboCount * 8);
+                    // 重置衰减计时器
+                    this.comboTimer = this.comboTimeout;
+                    this.comboDecayTimer = 0;
                 }
             }
         }
@@ -101,8 +125,12 @@ export class CombatSystem {
     }
 
     _checkAttackHit(attacker, target, side) {
-        // 检查距离和方向
-        const distAlong = Math.abs(attacker.distance - target.distance);
+        // 检查目标是否在攻击者前方（前方判定）
+        const aheadDist = target.distance - attacker.distance;
+        if (aheadDist <= 0) return false; // 目标在后方或同一位置，无法命中
+
+        // 检查纵向距离
+        const distAlong = Math.abs(aheadDist);
         if (distAlong > CONFIG.ATTACK_RANGE) return false;
 
         const lateralDiff = target.lateralOffset - attacker.lateralOffset;
@@ -112,7 +140,8 @@ export class CombatSystem {
         if (side < 0 && lateralDiff > 0) return false;
 
         const lateralDist = Math.abs(lateralDiff);
-        return lateralDist < 0.35 && lateralDist > 0.02;
+        // 扩大判定：0.35 → 0.5，让普通攻击更容易命中
+        return lateralDist < 0.5 && lateralDist > 0.02;
     }
 
     _handleCollision(a, b, dt) {
@@ -123,7 +152,7 @@ export class CombatSystem {
 
         const lateralDist = Math.abs(a.lateralOffset - b.lateralOffset);
         if (lateralDist < 0.2) {
-            // 推挤
+            // 推挤：将两者横向分开（方向由初始相对位置决定）
             const pushDir = Math.sign(a.lateralOffset - b.lateralOffset) || 1;
             a.lateralOffset += pushDir * dt * 0.5;
             b.lateralOffset -= pushDir * dt * 0.5;
@@ -137,5 +166,9 @@ export class CombatSystem {
 
     getHitEffects() {
         return this.hitEffects;
+    }
+
+    getLastHitOpponents() {
+        return this.lastHitOpponents;
     }
 }

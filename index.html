@@ -8,6 +8,40 @@
     <link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" rel="stylesheet">
 </head>
 <body>
+    <!-- 新手教程遮罩 -->
+    <div id="tutorial-overlay" style="display:none">
+        <div class="tutorial-title">🎮 新手教学</div>
+        <div class="tutorial-content">
+            <div class="tutorial-section">
+                <div class="tutorial-section-title">🏎️ 移动操作</div>
+                <div class="tutorial-row"><span class="key">W</span> / <span class="key">↑</span> 加速</div>
+                <div class="tutorial-row"><span class="key">S</span> / <span class="key">↓</span> 刹车 / 漂移（配合转向）</div>
+                <div class="tutorial-row"><span class="key">A</span><span class="key">D</span> / <span class="key">←</span><span class="key">→</span> 左右移动</div>
+            </div>
+            <div class="tutorial-section">
+                <div class="tutorial-section-title">👊 战斗操作</div>
+                <div class="tutorial-row"><span class="key">Q</span> / <span class="key">J</span> 左拳攻击</div>
+                <div class="tutorial-row"><span class="key">E</span> / <span class="key">K</span> 右拳攻击</div>
+                <div class="tutorial-row"><span class="key">长按</span> 蓄力重击（伤害更高+范围更大）</div>
+                <div class="tutorial-row"><span class="key">R</span> 释放大招（能量槽满时）</div>
+            </div>
+            <div class="tutorial-section">
+                <div class="tutorial-section-title">⚡ 冲刺与道具</div>
+                <div class="tutorial-row"><span class="key">Shift</span> 消耗能量冲刺加速</div>
+                <div class="tutorial-row"><span class="key">F</span> / <span class="key">空格</span> 使用道具</div>
+                <div class="tutorial-row">🧲 磁铁：自动吸引附近道具</div>
+                <div class="tutorial-row">🛡️ 护盾：5秒无敌保护</div>
+            </div>
+            <div class="tutorial-section">
+                <div class="tutorial-section-title">🚗 高级技巧</div>
+                <div class="tutorial-row">🌀 <span class="key">刹车</span> + <span class="key">转向</span> = 漂移（加速奖励）</div>
+                <div class="tutorial-row">🚀 跳台起飞后按 <span class="key">Q</span>/<span class="key">E</span> 触发空中特技</div>
+                <div class="tutorial-row">⚡ GO! 时快速按 <span class="key">W</span> = 完美起步（额外冲刺）</div>
+            </div>
+        </div>
+        <button id="tutorial-start-btn" class="tutorial-btn">开始比赛!</button>
+    </div>
+
     <div id="game-container">
         <!-- 速度线效果 -->
         <div id="speed-lines"></div>
@@ -43,6 +77,27 @@
             </div>
         </div>
 
+        <!-- 模式选择界面 -->
+        <div id="mode-select" style="display:none">
+            <div class="mode-select-title">选择模式</div>
+            <div class="mode-grid">
+                <div class="mode-card selected" id="mode-standard">
+                    <div class="mode-icon">🏁</div>
+                    <div class="mode-name">标准模式</div>
+                    <div class="mode-desc">1800米完整赛道<br>全额奖金</div>
+                </div>
+                <div class="mode-card" id="mode-quick">
+                    <div class="mode-icon">⚡</div>
+                    <div class="mode-name">快速模式</div>
+                    <div class="mode-desc">900米短赛道<br>30%奖金</div>
+                </div>
+            </div>
+            <div class="char-buttons">
+                <button id="mode-back-btn" class="char-btn">上一步</button>
+                <button id="mode-confirm-btn" class="char-btn char-btn-go">开始比赛!</button>
+            </div>
+        </div>
+
         <!-- 成就界面 -->
         <div id="achievements-screen" style="display:none">
             <div class="ach-title">🏆 成就大厅</div>
@@ -67,14 +122,14 @@
             </div>
 
             <!-- 排名 -->
-            <div class="rank-panel">
+            <div class="rank-panel" id="rank-panel">
                 <div class="rank-label">排名</div>
                 <div id="rank-value">1</div>
                 <div class="rank-total">/ 6</div>
             </div>
 
             <!-- 进度 -->
-            <div class="progress-panel">
+            <div class="progress-panel" id="progress-panel">
                 <div class="progress-bar-bg">
                     <div id="progress-bar"></div>
                 </div>

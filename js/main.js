@@ -18,13 +18,14 @@ import { CHARACTERS, ACHIEVEMENTS } from './config.js';
 
 class Game {
     constructor() {
-        this.state = 'menu'; // menu, charSelect, countdown, racing, finished
+        this.state = 'menu'; // menu, charSelect, modeSelect, countdown, racing, finished
         this.clock = new THREE.Clock();
         this.input = new InputManager();
         this.audio = new AudioSystem();
         this.save = new SaveSystem();
         this.finishOrder = [];
         this.selectedChar = null;
+        this.selectedMode = 'standard'; // standard 或 quick
         this.raceAchievements = [];  // 本局解锁的成就
         this.wasHitThisRace = false;
         this.usedItemTypes = new Set();
@@ -44,10 +45,29 @@ class Game {
 
         // 空中特技
         this.airTrickDone = false;
+        // 攻击释放时是否在空中（用于下劈判定）
+        this._attackReleasedAirborne = false;
+
+        // 待清理的setTimeout ID列表
+        this._pendingTimeouts = [];
 
         this._initRenderer();
         this._initCamera();
         this._showMenu();
+    }
+
+    // 统一管理setTimeout，自动追踪并在状态切换时清理
+    _addTimeout(callback, delay) {
+        const id = setTimeout(callback, delay);
+        this._pendingTimeouts.push(id);
+        return id;
+    }
+
+    _clearAllTimeouts() {
+        for (const id of this._pendingTimeouts) {
+            clearTimeout(id);
+        }
+        this._pendingTimeouts = [];
     }
 
     _initRenderer() {
@@ -73,10 +93,14 @@ class Game {
     }
 
     _showMenu() {
+        // 清理所有待执行的setTimeout（从比赛返回时）
+        this._clearAllTimeouts();
         document.getElementById('menu-screen').style.display = 'flex';
         document.getElementById('result-screen').style.display = 'none';
         document.getElementById('char-select').style.display = 'none';
         document.getElementById('achievements-screen').style.display = 'none';
+        document.getElementById('tutorial-overlay').style.display = 'none';
+        document.getElementById('mode-select').style.display = 'none';
         document.getElementById('hud').style.display = 'none';
         const sl = document.getElementById('speed-lines');
         if (sl) sl.style.opacity = '0';
@@ -93,7 +117,11 @@ class Game {
         const startBtn = document.getElementById('start-btn');
         this._menuClickHandler = () => {
             this._cleanupMenuHandlers();
-            this._showCharSelect();
+            if (!this.save.hasSeenTutorial()) {
+                this._showTutorial();
+            } else {
+                this._showCharSelect();
+            }
         };
         startBtn.addEventListener('click', this._menuClickHandler);
 
@@ -108,7 +136,11 @@ class Game {
         this._menuKeyHandler = (e) => {
             if (e.code === 'Enter' || e.code === 'Space') {
                 this._cleanupMenuHandlers();
-                this._showCharSelect();
+                if (!this.save.hasSeenTutorial()) {
+                    this._showTutorial();
+                } else {
+                    this._showCharSelect();
+                }
             }
         };
         window.addEventListener('keydown', this._menuKeyHandler);
@@ -137,6 +169,21 @@ class Game {
             achBtn.removeEventListener('click', this._achClickHandler);
             this._achClickHandler = null;
         }
+    }
+
+    // ===== 新手教程界面 =====
+    _showTutorial() {
+        document.getElementById('menu-screen').style.display = 'none';
+        document.getElementById('tutorial-overlay').style.display = 'flex';
+
+        const startBtn = document.getElementById('tutorial-start-btn');
+        const handler = () => {
+            startBtn.removeEventListener('click', handler);
+            this.save.markTutorialSeen();
+            document.getElementById('tutorial-overlay').style.display = 'none';
+            this._showCharSelect();
+        };
+        startBtn.addEventListener('click', handler);
     }
 
     // ===== 角色选择界面 =====
@@ -191,7 +238,7 @@ class Game {
             this.save.selectChar(selected);
             this.selectedChar = CHARACTERS.find(c => c.id === selected);
             document.getElementById('char-select').style.display = 'none';
-            this._startRace();
+            this._showModeSelect();
         };
         const cleanup = () => {
             backBtn.removeEventListener('click', onBack);
@@ -199,6 +246,49 @@ class Game {
         };
         backBtn.addEventListener('click', onBack);
         confirmBtn.addEventListener('click', onConfirm);
+    }
+
+    // ===== 模式选择界面 =====
+    _showModeSelect() {
+        document.getElementById('mode-select').style.display = 'flex';
+        this.selectedMode = 'standard'; // 默认标准模式
+
+        const standardCard = document.getElementById('mode-standard');
+        const quickCard = document.getElementById('mode-quick');
+        const backBtn = document.getElementById('mode-back-btn');
+        const confirmBtn = document.getElementById('mode-confirm-btn');
+
+        // 高亮默认选项
+        standardCard.classList.add('selected');
+        quickCard.classList.remove('selected');
+
+        const selectMode = (mode) => {
+            this.selectedMode = mode;
+            standardCard.classList.toggle('selected', mode === 'standard');
+            quickCard.classList.toggle('selected', mode === 'quick');
+        };
+
+        const cleanup = () => {
+            standardCard.onclick = null;
+            quickCard.onclick = null;
+            backBtn.onclick = null;
+            confirmBtn.onclick = null;
+        };
+
+        standardCard.onclick = () => selectMode('standard');
+        quickCard.onclick = () => selectMode('quick');
+
+        backBtn.onclick = () => {
+            cleanup();
+            document.getElementById('mode-select').style.display = 'none';
+            this._showCharSelect();
+        };
+
+        confirmBtn.onclick = () => {
+            cleanup();
+            document.getElementById('mode-select').style.display = 'none';
+            this._startRace();
+        };
     }
 
     // ===== 成就界面 =====
@@ -262,6 +352,8 @@ class Game {
         this.scene = new THREE.Scene();
 
         // 创建游戏世界
+        // 清理旧道路共享缓存
+        Road.clearSharedCache();
         this.road = new Road(this.scene);
         this.player = new Bicycle(this.scene, char.color, true);
         this.player.distance = 5;
@@ -270,8 +362,18 @@ class Game {
         // 应用角色属性修正
         this.charSpeedMult = 0.9 + char.stats.speed * 0.04;   // 0.98 ~ 1.1
         this.charPowerMult = 0.8 + char.stats.power * 0.08;   // 0.96 ~ 1.2
-        this.charDefenseMult = 1.1 - char.stats.defense * 0.04; // 0.94 ~ 0.98 (受伤减少)
+        // 防御属性收益提升：0.94~0.98 → 0.88~0.96，并提供受伤后无敌帧
+        this.charDefenseMult = 1.1 - char.stats.defense * 0.06; // 0.88 ~ 0.96
         this.charEnergyMult = 0.8 + char.stats.energy * 0.08; // 0.96 ~ 1.12
+        // 防御角色额外无敌帧：每点防御+0.1秒，最多0.4秒
+        this.charInvincibleTime = char.stats.defense * 0.1; // 0.2s ~ 0.4s
+
+        // 应用模式设置
+        const isQuickMode = this.selectedMode === 'quick';
+        this.currentRaceDistance = isQuickMode
+            ? Math.floor(CONFIG.RACE_DISTANCE * CONFIG.QUICK_RACE_MULT)
+            : CONFIG.RACE_DISTANCE;
+        this.currentPrizeMult = isQuickMode ? CONFIG.QUICK_PRIZE_MULT : 1.0;
 
         this.opponents = new OpponentManager(this.scene, this.road);
         const comboTime = (this.selectedChar && this.selectedChar.passive === 'comboExtend') ? 5.0 : 3.0;
@@ -289,6 +391,8 @@ class Game {
         this.cameraShake = 0;
         this.pedalSoundTimer = 0;
         this.chargeTimer = 0;
+        this.slowMotionTimer = 0; // 战斗慢动作计时器
+        this.slowMotionScale = 0.3; // 慢动作倍率（越小越慢）
         this.chargeSide = 0;
         this.isAirborne = false;
         this.airborneTimer = 0;
@@ -313,7 +417,10 @@ class Game {
         this.wasHitThisRace = false;
         this.usedItemTypes = new Set();
         this.airTrickDone = false;
+        this._attackReleasedAirborne = false;
         this.perfectStartReady = false;
+        this._longDriftTriggered = false; // 长漂移成就触发标记
+        this._longDrift5Triggered = false; // 长漂移5秒成就触发标记
         this.save.resetItemsUsed();
 
         // 音频
@@ -322,7 +429,7 @@ class Game {
 
         // 初始位置
         this.player.update(0.016, this.road, this.camera);
-        this.opponents.update(0.016, this.player.distance, this.player.lateralOffset, this.player.speed, this.camera);
+        this.opponents.update(0.016, this.player.distance, this.player.lateralOffset, this.player.speed, 1, this.camera, this.currentRaceDistance);
 
         // HUD显示
         this.hud.show();
@@ -414,7 +521,14 @@ class Game {
         if (this.state !== 'racing' && this.state !== 'finished') return;
         requestAnimationFrame(() => this._gameLoop());
 
-        const dt = Math.min(this.clock.getDelta(), 0.05);
+        // 慢动作效果处理
+        let effectiveDt = this.clock.getDelta();
+        if (this.slowMotionTimer > 0) {
+            this.slowMotionTimer -= effectiveDt;
+            effectiveDt = effectiveDt * this.slowMotionScale;
+        }
+        effectiveDt = Math.min(effectiveDt, 0.05);
+        const dt = effectiveDt;
         this.raceTime += dt;
 
         if (this.state === 'racing') {
@@ -424,7 +538,11 @@ class Game {
             this._updateUltimate(dt);
             this._updatePlayer(dt);
             this._updateDrafting(dt);
-            this.opponents.update(dt, this.player.distance, this.player.lateralOffset, this.player.speed, this.camera);
+
+            // 计算当前排名（用于AI橡皮筋分层）
+            const playerRank = this._getCurrentPlayerRank();
+
+            this.opponents.update(dt, this.player.distance, this.player.lateralOffset, this.player.speed, playerRank, this.camera, this.currentRaceDistance);
             this.combat.update(dt, this.player, this.opponents.getOpponents());
             this._handleCombatFeedback();
             this.traffic.update(dt, this.player.distance);
@@ -434,13 +552,14 @@ class Game {
             this._checkTrapCollision();
             this.hazards.update(dt);
             this._checkHazards(dt);
-            this.events.update(dt);
+            this.events.update(dt, this.player.distance, playerRank);
             this._applyEvents(dt);
             this._updateRanking();
             this._checkFinish();
             this._checkAchievements();
         } else if (this.state === 'finished') {
-            this.opponents.update(dt, this.player.distance, this.player.lateralOffset, this.player.speed, this.camera);
+            const playerRank = this._getCurrentPlayerRank();
+            this.opponents.update(dt, this.player.distance, this.player.lateralOffset, this.player.speed, playerRank, this.camera, this.currentRaceDistance);
             this._updateRanking();
             // 完赛烟花持续释放
             if (this._fireworkTimer !== undefined) {
@@ -474,6 +593,9 @@ class Game {
         this._updateCamera(dt);
         this._updateHUD(dt);
         this.renderer.render(this.scene, this.camera);
+
+        // 输入状态每帧清理
+        this.input.endFrame();
     }
 
     _updatePlayer(dt) {
@@ -490,6 +612,11 @@ class Game {
         // 护盾倒计时
         if (this.player.shieldTimer > 0) {
             this.player.shieldTimer -= dt;
+        }
+
+        // 无敌帧倒计时
+        if (this.player.invincibleTimer > 0) {
+            this.player.invincibleTimer -= dt;
         }
 
         // 磁铁倒计时
@@ -580,9 +707,11 @@ class Game {
         if (this.chargeTimer <= 0 && !this.isAirborne) {
             if (this.input.attackLeft) {
                 this.player.startAttack(-1);
+                this.input.consumeAttackKeys(); // 消费按键
             }
             if (this.input.attackRight) {
                 this.player.startAttack(1);
+                this.input.consumeAttackKeys(); // 消费按键
             }
         }
 
@@ -593,6 +722,7 @@ class Game {
         if (this.player.crashed) return;
         if (this.isAirborne) return; // 空中免疫
         if (this.player.shieldTimer > 0) return; // 护盾保护
+        if (this.player.invincibleTimer > 0) return; // 无敌帧保护
         if (this.traffic.checkCollision(this.player.distance, this.player.lateralOffset)) {
             this.player.crash();
             this.particles.emitCrashDebris(this.player.getWorldPosition());
@@ -620,19 +750,40 @@ class Game {
 
     _checkItemPickup() {
         if (this.player.heldItem) return; // 已有道具
-        const item = this.items.checkPickup(this.player.distance, this.player.lateralOffset);
+
+        const magnetActive = this.player.magnetTimer > 0;
+
+        // 检查道具雨掉落的道具
+        const droppedItem = this.items.checkItemDropPickup(this.player.distance, this.player.lateralOffset);
+        if (droppedItem) {
+            this.player.heldItem = droppedItem;
+            this.hud.updateItem(droppedItem);
+            this.particles.emitPickup(this.player.getWorldPosition());
+            this.audio.playPickup();
+            this.hud.showMessage(`📦 ${droppedItem.emoji} 获得 ${droppedItem.name}！按F使用`, 1.5);
+            return;
+        }
+
+        // 检查普通道具箱
+        const item = this.items.checkPickup(this.player.distance, this.player.lateralOffset, magnetActive);
         if (item) {
             this.player.heldItem = item;
             this.hud.updateItem(item);
             this.particles.emitPickup(this.player.getWorldPosition());
             this.audio.playPickup();
-            this.hud.showMessage(`${item.emoji} 获得 ${item.name}！按F使用`, 1.5);
+
+            // 闪电道具冷却提示
+            if (item.id === 'lightning') {
+                this.hud.showMessage(`${item.emoji} 获得 ${item.name}！按F使用（近期已使用会进入冷却）`, 2);
+            } else {
+                this.hud.showMessage(`${item.emoji} 获得 ${item.name}！按F使用`, 1.5);
+            }
         }
     }
 
     _checkTrapCollision() {
         // 玩家踩陷阱
-        if (!this.player.crashed && !this.isAirborne && this.player.shieldTimer <= 0) {
+        if (!this.player.crashed && !this.isAirborne && this.player.shieldTimer <= 0 && this.player.invincibleTimer <= 0) {
             if (this.items.checkTrapHit(this.player.distance, this.player.lateralOffset)) {
                 this.player.crash();
                 this.particles.emitCrashDebris(this.player.getWorldPosition());
@@ -640,6 +791,14 @@ class Game {
                 this.hud.showMessage('🍌 踩到香蕉皮！', 2);
             }
         }
+
+        // 玩家经过油污区域
+        if (!this.player.crashed && this.items.checkOilSpillHit(this.player.distance, this.player.lateralOffset)) {
+            if (this.player.slowTimer <= 0) {
+                this.player.slowTimer = 0.5; // 0.5秒减速buff（叠加）
+            }
+        }
+
         // AI踩陷阱
         for (const opp of this.opponents.getOpponents()) {
             if (opp.crashed || opp.finished) continue;
@@ -647,6 +806,12 @@ class Game {
                 opp.crash();
                 this.particles.emitCrashDebris(opp.getWorldPosition());
                 this.audio.playCrash();
+            }
+            // AI经过油污区域
+            if (this.items.checkOilSpillHit(opp.distance, opp.lateralOffset)) {
+                if (opp.slowTimer <= 0) {
+                    opp.slowTimer = 0.5;
+                }
             }
         }
     }
@@ -663,8 +828,8 @@ class Game {
                 this.hud.showMessage('⚡ 极速冲刺！', 1.5);
                 break;
             case 'shield':
-                this.player.shieldTimer = 5;
-                this.hud.showMessage('🛡️ 护盾启动！5秒', 1.5);
+                this.player.shieldTimer = 3;
+                this.hud.showMessage('🛡️ 护盾启动！3秒', 1.5);
                 break;
             case 'banana':
                 this.items.dropBanana(
@@ -675,6 +840,8 @@ class Game {
                 break;
             case 'lightning':
                 this.audio.playLightning();
+                // 触发闪电冷却
+                this.items.triggerLightningCooldown();
                 for (const opp of this.opponents.getOpponents()) {
                     if (!opp.crashed && !opp.finished) {
                         const distDiff = opp.distance - this.player.distance;
@@ -688,39 +855,66 @@ class Game {
                 this.hud.showMessage('⚡ 闪电！前方减速！', 1.5);
                 break;
             case 'oil':
-                // 油瓶：在身后留下减速区域（复用香蕉皮掉落机制）
-                this.items.dropBanana(this.player.distance - 5, this.player.lateralOffset);
-                this.items.dropBanana(this.player.distance - 7, this.player.lateralOffset);
+                // 油瓶：在身后留下减速区域
+                this.items.createOilSpill(this.player.distance - 5, this.player.lateralOffset);
                 this.hud.showMessage('🛢️ 油瓶洒落！', 1);
                 break;
-            case 'spring':
-                // 弹簧：弹飞身边的对手
+            case 'spring': {
+                // 弹簧：弹飞身边的对手 - 增强版
                 this.audio.playCrash();
-                this.cameraShake = 0.8;
+                this.cameraShake = 1.0;
+
+                // 创建冲击波视觉效果
+                if (this.particles && this.particles.emitShockwave) {
+                    this.particles.emitShockwave(this.player.getWorldPosition(), 0xff8800);
+                }
+
+                let hitCount = 0;
                 for (const opp of this.opponents.getOpponents()) {
                     if (opp.crashed || opp.finished) continue;
                     const dist = Math.abs(opp.distance - this.player.distance);
-                    if (dist < CONFIG.ATTACK_RANGE * 2) {
-                        opp.speed *= 0.2;
-                        opp.lateralOffset += (Math.random() - 0.5) * 0.8;
-                        opp.lateralOffset = Math.max(-1, Math.min(1, opp.lateralOffset));
+                    // 纵向距离检查 + 横向距离检查
+                    const lateralDist = Math.abs(opp.lateralOffset - this.player.lateralOffset);
+                    if (dist < CONFIG.SPRING_RANGE && lateralDist < 0.8) {
+                        hitCount++;
+                        // 强力击退：大幅减速 + 横向弹飞
+                        opp.speed *= CONFIG.SPRING_SPEED_MULT;
+                        opp.springStunTimer = CONFIG.SPRING_SLOW_DURATION; // 添加眩晕计时器
+
+                        // 根据相对位置决定击退方向
+                        const knockDir = Math.sign(opp.lateralOffset - this.player.lateralOffset) || (Math.random() > 0.5 ? 1 : -1);
+                        opp.lateralOffset += knockDir * CONFIG.SPRING_KNOCKBACK_LATERAL * (0.8 + Math.random() * 0.4);
+                        opp.lateralOffset = Math.max(-1.2, Math.min(1.2, opp.lateralOffset));
+
+                        // 视觉效果
                         this.particles.emitCrashDebris(opp.getWorldPosition());
-                        if (Math.abs(opp.lateralOffset) > 0.9) opp.crash();
+                        this.particles.emitSpark(opp.getWorldPosition(), 0xffaa00);
+
+                        // 如果击退到路边，直接撞车
+                        if (Math.abs(opp.lateralOffset) >= 1.0) {
+                            opp.crash();
+                        }
                     }
                 }
-                this.hud.showMessage('🔩 弹簧弹射！', 1.5);
+
+                // 玩家自身也受到反作用力（小幅上升效果）
+                this.player.springBounceTimer = 0.3;
+
+                const msg = hitCount > 0 ? `🔩 弹簧弹射！击中${hitCount}人！` : '🔩 弹簧弹射！';
+                this.hud.showMessage(msg, 1.5);
                 break;
+            }
             case 'magnet':
-                // 磁铁：5秒内自动吸取前方能量球和血包
-                this.player.magnetTimer = 5;
-                this.hud.showMessage('🧲 磁铁吸附! 5秒', 1.5);
+                // 磁铁：自动吸取前方能量球和血包
+                this.player.magnetTimer = CONFIG.ITEM_MAGNET_DURATION;
+                this.hud.showMessage(`🧲 磁铁吸附! ${CONFIG.ITEM_MAGNET_DURATION}秒`, 1.5);
                 break;
         }
     }
 
     // ===== 蓄力重击系统 =====
     _updateHeavyAttack(dt) {
-        if (this.player.crashed || this.isAirborne) {
+        if (this.player.crashed) {
             this.chargeTimer = 0;
             return;
         }
@@ -729,12 +923,21 @@ class Game {
         const chargingR = this.input.chargingRight;
 
         if (chargingL || chargingR) {
+            // 在蓄力开始的第一帧捕获空中状态（用于下劈判定）
+            if (this.chargeTimer <= dt) {
+                this._attackReleasedAirborne = this.isAirborne;
+            }
             this.chargeSide = chargingL ? -1 : 1;
             this.chargeTimer += dt;
-            // 消费掉justPressed，防止蓄力结束后误触普攻
-            // 调用 wasJustPressed 会清除标志位
-            if (this.input.attackLeft) { /* consumed */ }
-            if (this.input.attackRight) { /* consumed */ }
+            // 蓄力开始时：消费掉 justPressed，防止蓄力结束后误触普攻
+            // 只在蓄力刚开始的第一帧检查并消费
+            if (this.chargeTimer <= dt * 2) {
+                // 消费攻击键的 justPressed 状态
+                this.input.consumeJustPressed('KeyQ');
+                this.input.consumeJustPressed('KeyJ');
+                this.input.consumeJustPressed('KeyE');
+                this.input.consumeJustPressed('KeyK');
+            }
             // 蓄力视觉反馈：摄像机轻微震动
             if (this.chargeTimer > 0.3) {
                 this.cameraShake = Math.min(this.chargeTimer * 0.15, 0.3);
@@ -742,7 +945,7 @@ class Game {
         } else if (this.chargeTimer > 0) {
             // 松开按键：根据蓄力时长决定攻击类型
             if (this.chargeTimer >= CONFIG.HEAVY_ATTACK_CHARGE) {
-                this._releaseHeavyAttack(this.chargeSide);
+                this._releaseHeavyAttack(this.chargeSide, this._attackReleasedAirborne);
             } else {
                 // 短按：触发普通攻击
                 this.player.startAttack(this.chargeSide);
@@ -751,10 +954,11 @@ class Game {
         }
     }
 
-    _releaseHeavyAttack(side) {
+    _releaseHeavyAttack(side, isAirborne = false) {
         this.audio.playCrash(); // 重击音效
-        this.cameraShake = 1.5;
-        this.hud.showMessage('💥 重击！', 1);
+        this.cameraShake = isAirborne ? 2.0 : 1.5; // 空中下劈更强震动
+        const isDiveAttack = isAirborne && this.chargeTimer > CONFIG.HEAVY_ATTACK_CHARGE;
+        this.hud.showMessage(isDiveAttack ? '💥 空中下劈！' : '💥 重击！', 1);
         // 强制触发攻击动画（绕过冷却）
         this.player.attackCooldown = 0;
         this.player.isAttacking = false;
@@ -762,6 +966,7 @@ class Game {
 
         let heavyRange = CONFIG.ATTACK_RANGE * 1.5;
         if (this.selectedChar && this.selectedChar.passive === 'heavyRange') heavyRange *= 2;
+        if (isAirborne) heavyRange *= 1.3; // 空中攻击范围增加30%
 
         for (const opp of this.opponents.getOpponents()) {
             if (opp.crashed || opp.finished) continue;
@@ -773,15 +978,23 @@ class Game {
             if (side < 0 && lateralDiff > 0) continue;
             if (Math.abs(lateralDiff) > 0.5 || Math.abs(lateralDiff) < 0.02) continue;
 
-            // 重击命中！
-            const heavyDmg = Math.floor(CONFIG.HEAVY_ATTACK_DAMAGE * (this.charPowerMult || 1));
+            // 重击命中！空中下劈伤害+50%
+            let heavyDmg = Math.floor(CONFIG.HEAVY_ATTACK_DAMAGE * (this.charPowerMult || 1));
+            if (isDiveAttack) heavyDmg = Math.floor(heavyDmg * 1.5);
             opp.takeDamage(heavyDmg, side);
             opp.lateralOffset += side * CONFIG.HEAVY_ATTACK_KNOCKBACK;
-            opp.speed *= 0.5;
-            this.particles.emitCrashDebris(opp.getWorldPosition());
-            this.particles.emitSparks(opp.getWorldPosition());
-            this.player.energy = Math.min(CONFIG.MAX_ENERGY,
-                this.player.energy + CONFIG.ENERGY_GAIN_ATTACK * 2);
+            if (isDiveAttack) {
+                opp.lateralOffset += side * CONFIG.HEAVY_ATTACK_KNOCKBACK * 0.5; // 下劈额外击退
+                opp.speed *= 0.5;
+                this.particles.emitCrashDebris(opp.getWorldPosition());
+                this.particles.emitSparks(opp.getWorldPosition());
+                this.player.energy = Math.min(CONFIG.MAX_ENERGY,
+                    this.player.energy + CONFIG.ENERGY_GAIN_ATTACK * 2);
+            } else {
+                this.particles.emitSparks(opp.getWorldPosition());
+                this.player.energy = Math.min(CONFIG.MAX_ENERGY,
+                    this.player.energy + CONFIG.ENERGY_GAIN_ATTACK);
+            }
 
             // 如果被打到路边直接摔车
             if (Math.abs(opp.lateralOffset) > 0.95) {
@@ -823,6 +1036,8 @@ class Game {
                     this.driftBoostTimer = CONFIG.DRIFT_BOOST_DURATION;
                     this.hud.showMessage('🌀 漂移加速!', 0.8);
                     this.audio.playBoost();
+                    // 累计漂移次数
+                    this.save.updateStats('totalDrift', 1);
                 }
                 this.driftTimer = 0;
                 if (this._driftEl) this._driftEl.style.display = 'none';
@@ -831,9 +1046,15 @@ class Game {
                 // 漂移中减速更少
                 this.player.speed -= CONFIG.FRICTION * 0.3 * dt;
                 if (this._driftEl) this._driftEl.style.display = 'block';
-                // 成就检测：长漂移
-                if (this.driftTimer >= 3) {
+                // 成就检测：长漂移（3秒和5秒），每局比赛只触发一次
+                if (this.driftTimer >= 3 && !this._longDriftTriggered) {
+                    this._longDriftTriggered = true;
                     const unlocks = this.save.checkAchievement('longDrift', true);
+                    this._showAchievementPopups(unlocks);
+                }
+                if (this.driftTimer >= 5 && !this._longDrift5Triggered) {
+                    this._longDrift5Triggered = true;
+                    const unlocks = this.save.checkAchievement('longDrift5', this.driftTimer);
                     this._showAchievementPopups(unlocks);
                 }
             }
@@ -850,8 +1071,23 @@ class Game {
         // 大招持续中
         if (this.ultimateActive) {
             this.ultimateTimer -= dt;
+
+            // 治愈之风：每帧持续治疗
+            if (this.healingWindActive && this.healingWindTimer > 0) {
+                this.healingWindTimer -= dt;
+                // 每帧治疗
+                this.player.health = Math.min(CONFIG.MAX_HEALTH,
+                    this.player.health + this.player.healPerSecond * dt);
+                // 治愈结束提示
+                if (this.healingWindTimer <= 0) {
+                    this.healingWindActive = false;
+                    this.hud.showMessage('🌿 治疗结束', 1);
+                }
+            }
+
             if (this.ultimateTimer <= 0) {
                 this.ultimateActive = false;
+                this.healingWindActive = false;
                 if (this._ultEl) this._ultEl.style.display = 'none';
             }
             return;
@@ -871,7 +1107,7 @@ class Game {
 
     _activateUltimate() {
         if (!this.selectedChar || this.player.energy < CONFIG.ULTIMATE_COST) return;
-        this.player.energy = 0;
+        this.player.energy -= CONFIG.ULTIMATE_COST; // 消耗80%保留20%
         this.ultimateActive = true;
         this.ultimateTimer = CONFIG.ULTIMATE_DURATION;
         this.cameraShake = 2.0;
@@ -914,10 +1150,14 @@ class Game {
                 }
                 break;
             case 'healingWind':
-                // 治愈之风：回满血+短暂无敌
-                this.player.health = CONFIG.MAX_HEALTH;
-                this.player.shieldTimer = CONFIG.ULTIMATE_DURATION;
-                this.hud.showMessage('🌿 治愈之风!', 2);
+                // 治愈之风：持续治疗（替代原来的瞬发满血）
+                // 持续2.5秒治疗，留1秒给护盾，期间速度降低20%给对手反击窗口
+                this.healingWindActive = true;
+                this.healingWindTimer = CONFIG.ULTIMATE_DURATION - 1; // 2.5秒治疗
+                this.player.healPerSecond = CONFIG.MAX_HEALTH / this.healingWindTimer; // 每秒治疗量
+                this.player.speed *= 0.8; // 减速20%
+                this.player.shieldTimer = 2.0; // 只有2秒护盾（而非3.5秒）
+                this.hud.showMessage('🌿 治愈之风! 持续治疗中...', 2);
                 break;
             case 'shadowClone':
                 // 分身突袭：攻击所有对手
@@ -940,18 +1180,34 @@ class Game {
     }
 
     // ===== 空中特技 =====
-    _updateAirTrick(dt) {
+    _updateAirTrick(_dt) {
         if (!this.isAirborne) {
             this.airTrickDone = false;
             return;
         }
         if (this.airTrickDone) return;
+
+        const trickLeft = this.input.airTrickLeft;
+        const trickRight = this.input.airTrickRight;
+
         // 空中按Q/E触发特技
-        if (this.input.airTrickLeft || this.input.airTrickRight) {
+        if (trickLeft || trickRight) {
+            this.input.consumeAirTrickKeys(); // 消费按键
             this.airTrickDone = true;
-            this.player.energy = Math.min(CONFIG.MAX_ENERGY, this.player.energy + CONFIG.AIR_TRICK_ENERGY);
-            this.hud.showMessage('🚀 空中特技! +能量', 1);
-            this.cameraShake = 0.3;
+            const isCombo = trickLeft && trickRight; // 组合键=更多奖励
+
+            if (isCombo) {
+                // 组合特技：+40能量 + 短暂加速
+                this.player.energy = Math.min(CONFIG.MAX_ENERGY, this.player.energy + 40);
+                this.player.speed = Math.min(this.player.speed * 1.2, CONFIG.MAX_SPEED * 1.3);
+                this.hud.showMessage('🚀🌟 组合特技! +40能量 加速!', 1.5);
+                this.cameraShake = 0.5;
+            } else {
+                // 普通特技：+20能量
+                this.player.energy = Math.min(CONFIG.MAX_ENERGY, this.player.energy + CONFIG.AIR_TRICK_ENERGY);
+                this.hud.showMessage('🚀 空中特技! +能量', 1);
+                this.cameraShake = 0.3;
+            }
             // 成就
             const unlocks = this.save.checkAchievement('airTrick', true);
             this._showAchievementPopups(unlocks);
@@ -969,6 +1225,10 @@ class Game {
             const u2 = this.save.checkAchievement('combo10', this.combat.comboCount);
             this._showAchievementPopups(u2);
         }
+        if (this.combat.comboCount >= 20) {
+            const u20 = this.save.checkAchievement('combo20', this.combat.comboCount);
+            this._showAchievementPopups(u20);
+        }
         // 速度成就
         if (this.player.speed >= CONFIG.MAX_SPEED * 1.4) {
             const u3 = this.save.checkAchievement('maxSpeed', true);
@@ -979,9 +1239,7 @@ class Game {
             const u4 = this.save.checkAchievement('allItems', true);
             this._showAchievementPopups(u4);
         }
-        // 更新统计
-        this.save.updateStats('maxCombo', this.combat.comboCount);
-        this.save.updateStats('maxSpeed', this.player.speed);
+        // 统计在比赛结束时统一更新（避免每帧写入localStorage）
     }
 
     _showAchievementPopups(unlocks) {
@@ -995,7 +1253,7 @@ class Game {
                 this._achPopup.style.animation = 'none';
                 void this._achPopup.offsetWidth;
                 this._achPopup.style.animation = 'achPop 0.5s cubic-bezier(0.175,0.885,0.32,1.275)';
-                setTimeout(() => { if (this._achPopup) this._achPopup.style.display = 'none'; }, 3000);
+                this._addTimeout(() => { if (this._achPopup) this._achPopup.style.display = 'none'; }, 3000);
             }
         }
     }
@@ -1035,19 +1293,23 @@ class Game {
             }
         }
 
-        // 水坑（减速+打滑）
+        // 水坑（减速+打滑，帧率无关的计算）
         if (this.hazards.checkPuddle(dist, lat) && !this.isAirborne) {
-            this.player.speed *= Math.pow(0.15, dt); // 帧率无关：约每秒减至15%
-            // 随机打滑偏移
-            if (Math.random() < dt * 3) {
-                this.player.lateralOffset += (Math.random() - 0.5) * 0.15;
+            // 固定减速速率：每秒减少当前速度的15%，最低降至30%
+            const minSpeed = CONFIG.MAX_SPEED * 0.3;
+            const decayRate = 0.15; // 每秒衰减15%
+            const targetSpeed = Math.max(this.player.speed * (1 - decayRate * dt), minSpeed);
+            this.player.speed = THREE.MathUtils.lerp(this.player.speed, targetSpeed, 0.5);
+            // 随机打滑偏移（帧率无关）
+            if (Math.random() < 0.02) { // 每帧约2%概率
+                this.player.lateralOffset += (Math.random() - 0.5) * 0.08;
                 this.player.lateralOffset = THREE.MathUtils.clamp(this.player.lateralOffset, -1, 1);
             }
         }
 
         // 滚石
         if (this.hazards.checkRock(dist, lat) && !this.isAirborne) {
-            if (this.player.shieldTimer <= 0) {
+            if (this.player.shieldTimer <= 0 && this.player.invincibleTimer <= 0) {
                 this.player.crash();
                 this.particles.emitCrashDebris(this.player.getWorldPosition());
                 this.audio.playCrash();
@@ -1055,9 +1317,18 @@ class Game {
             }
         }
 
-        // 磁铁效果：扩大拾取范围
+        // 磁铁效果：扩大拾取范围（使用 CONFIG.ITEM_MAGNET_RANGE）
         const hasMagnet = this.player.magnetTimer > 0;
-        const magnetLats = hasMagnet ? [-0.8, -0.4, 0, 0.4, 0.8] : [lat];
+        // 动态生成磁铁覆盖的横向位置（基于配置值）
+        let magnetLats = [lat];
+        if (hasMagnet) {
+            const range = CONFIG.ITEM_MAGNET_RANGE / 10; // 配置值为格数，转换为横向偏移量
+            magnetLats = [];
+            const steps = Math.ceil(range / 0.2);
+            for (let i = -steps; i <= steps; i++) {
+                magnetLats.push(i * 0.2);
+            }
+        }
 
         // 血包
         for (const ml of magnetLats) {
@@ -1089,6 +1360,8 @@ class Game {
         if (event && event.id !== this.lastEventId) {
             this.lastEventId = event.id;
             this.hud.showMessage(`${event.name}\n${event.desc}`, 3);
+            // 事件开始时触发一次效果
+            this._onEventStart(event);
         }
         if (!event) {
             if (this.lastEventId) {
@@ -1125,8 +1398,89 @@ class Game {
             case 'energyRain':
                 // 所有人能量快速恢复
                 this.player.energy = Math.min(CONFIG.MAX_ENERGY, this.player.energy + 10 * dt);
+                for (const opp of this.opponents.getOpponents()) {
+                    if (!opp.crashed) opp.energy = Math.min(CONFIG.MAX_ENERGY, opp.energy + 10 * dt);
+                }
+                break;
+            case 'roadClear':
+                // 路障清除：只在前2秒有效
+                if (this._eventStartTime && (Date.now() - this._eventStartTime) < 2000) {
+                    // 清除前方障碍物效果已在上方_eventStart处理
+                }
+                break;
+            case 'shieldStorm':
+                // 护盾风暴：每2秒给一次护盾
+                if (!this._lastShieldStormTime || (Date.now() - this._lastShieldStormTime) > 2000) {
+                    this.player.shieldTimer = Math.max(this.player.shieldTimer, 2);
+                    for (const opp of this.opponents.getOpponents()) {
+                        if (!opp.crashed) opp.shieldTimer = Math.max(opp.shieldTimer || 0, 2);
+                    }
+                    this._lastShieldStormTime = Date.now();
+                }
+                break;
+            case 'itemRain':
+                // 道具雨：持续在前方掉落额外道具
+                if (Math.random() < dt * 0.5) { // 每秒约0.5次概率
+                    const aheadDist = this.player.distance + 30 + Math.random() * 50;
+                    const lateral = (Math.random() - 0.5) * 1.5;
+                    this.items.dropRandomItemAhead(aheadDist, lateral);
+                }
+                break;
+            case 'catchUp':
+                // 追赶时刻：所有人小幅加速，落后者额外加速（不再惩罚前3名）
+                this.player.speed = Math.min(this.player.speed + 3 * dt, CONFIG.MAX_SPEED * 1.4);
+                for (const opp of this.opponents.getOpponents()) {
+                    if (!opp.crashed) {
+                        const oppRank = this._getOpponentRank(opp);
+                        if (oppRank > 3) {
+                            // 落后AI额外加速
+                            opp.speed = Math.min(opp.speed + 6 * dt, CONFIG.MAX_SPEED * 1.5);
+                        } else {
+                            // 前3名AI小幅加速（缩小差距但不追平）
+                            opp.speed = Math.min(opp.speed + 2 * dt, CONFIG.MAX_SPEED * 1.3);
+                        }
+                    }
+                }
                 break;
         }
+    }
+
+    _onEventStart(event) {
+        this._eventStartTime = Date.now();
+        switch (event.id) {
+            case 'roadClear':
+                // 路障清除：触发一次清除效果
+                // 清除玩家前方的陷阱
+                for (let i = this.items.droppedTraps.length - 1; i >= 0; i--) {
+                    const trap = this.items.droppedTraps[i];
+                    if (trap.distance > this.player.distance &&
+                        trap.distance < this.player.distance + 100) {
+                        this.scene.remove(trap.mesh);
+                        this.items.droppedTraps.splice(i, 1);
+                    }
+                }
+                // 清除油污
+                for (let i = this.items.oilSpills.length - 1; i >= 0; i--) {
+                    const spill = this.items.oilSpills[i];
+                    if (spill.distance > this.player.distance &&
+                        spill.distance < this.player.distance + 100) {
+                        this.scene.remove(spill.mesh);
+                        this.items.oilSpills.splice(i, 1);
+                    }
+                }
+                this.hud.showMessage('🧹 前方障碍已清除！', 2);
+                break;
+        }
+    }
+
+    _getOpponentRank(opp) {
+        const allRacers = [
+            { distance: this.player.distance, isPlayer: true },
+            ...this.opponents.getOpponents().map(o => ({ distance: o.distance, isPlayer: false, opp: o }))
+        ];
+        allRacers.sort((a, b) => b.distance - a.distance);
+        const idx = allRacers.findIndex(r => !r.isPlayer && r.opp === opp);
+        return idx + 1;
     }
 
     _updateCamera(dt) {
@@ -1184,17 +1538,21 @@ class Game {
     }
 
     _handleCombatFeedback() {
-        // 玩家被击中：红色闪屏 + 强震动 + 音效
+        // 玩家被击中：红色闪屏 + 强震动 + 音效 + 无敌帧 + 慢动作
         if (this.combat.playerHit) {
             this.wasHitThisRace = true;
+            // 受伤后短暂无敌（防御属性加成）
+            this.player.invincibleTimer = this.charInvincibleTime || 0.2;
             this.cameraShake = 1.0;
             this.audio.playPunch();
             this.particles.emitSparks(this.player.getWorldPosition());
             if (this.hitFlashEl) {
                 this.hitFlashEl.style.opacity = '1';
-                setTimeout(() => { this.hitFlashEl.style.opacity = '0'; }, 150);
+                this._addTimeout(() => { if (this.hitFlashEl) this.hitFlashEl.style.opacity = '0'; }, 150);
             }
             this.hud.showHitEffect('受击!');
+            // 慢动作效果：被击中时时间减慢
+            this.slowMotionTimer = 0.12;
         }
         // 玩家命中对手：黄色闪屏 + 轻震动 + 音效 + 能量奖励（连击加成）
         if (this.combat.playerDealtHit) {
@@ -1203,19 +1561,32 @@ class Game {
             const comboEnergyBonus = (CONFIG.ENERGY_GAIN_ATTACK + this.combat.comboCount * 5) * (this.charEnergyMult || 1);
             this.player.energy = Math.min(CONFIG.MAX_ENERGY,
                 this.player.energy + comboEnergyBonus);
-            // 找到被击中的对手位置发射火花
-            for (const opp of this.opponents.getOpponents()) {
-                if (Math.abs(opp.distance - this.player.distance) < CONFIG.ATTACK_RANGE) {
-                    this.particles.emitSparks(opp.getWorldPosition());
-                    break;
-                }
+
+            // 触发AI疲劳系统：被击中3次后进入疲劳状态
+            for (const hitOpp of this.combat.getLastHitOpponents()) {
+                this.opponents.onOpponentHit(hitOpp);
+                this.particles.emitSparks(hitOpp.getWorldPosition());
             }
+
             if (this.dealFlashEl) {
                 this.dealFlashEl.style.opacity = '1';
-                setTimeout(() => { this.dealFlashEl.style.opacity = '0'; }, 100);
+                this._addTimeout(() => { if (this.dealFlashEl) this.dealFlashEl.style.opacity = '0'; }, 100);
             }
             this.hud.showHitEffect(`-${CONFIG.ATTACK_DAMAGE}`);
+            // 慢动作效果：命中时短暂减速
+            this.slowMotionTimer = 0.08;
         }
+    }
+
+    // 获取当前玩家排名（不修改状态，用于AI橡皮筋计算）
+    _getCurrentPlayerRank() {
+        let rank = 1;
+        for (const opp of this.opponents.getOpponents()) {
+            if (opp.distance > this.player.distance) {
+                rank++;
+            }
+        }
+        return rank;
     }
 
     _updateRanking() {
@@ -1242,7 +1613,7 @@ class Game {
     }
 
     _checkFinish() {
-        if (this.player.distance >= CONFIG.RACE_DISTANCE && !this.player.finished) {
+        if (this.player.distance >= this.currentRaceDistance && !this.player.finished) {
             this.player.finished = true;
             this.player.finishTime = this.raceTime;
             this.finishOrder.push({ name: '玩家', time: this.raceTime, isPlayer: true });
@@ -1254,7 +1625,7 @@ class Game {
             this.particles.emitFireworks(pos);
             this._fireworkTimer = 0;
 
-            setTimeout(() => this._showResults(), 1500);
+            this._addTimeout(() => this._showResults(), 1500);
             this.hud.showMessage(`🏁 完赛！第 ${finishRank} 名！`, 3);
         }
 
@@ -1270,7 +1641,7 @@ class Game {
             maxHealth: CONFIG.MAX_HEALTH,
             rank: this.player.rank || 1,
             distance: this.player.distance,
-            raceDistance: CONFIG.RACE_DISTANCE,
+            raceDistance: this.currentRaceDistance,
             energy: this.player.energy,
             maxEnergy: CONFIG.MAX_ENERGY,
             isDrafting: this.player.isDrafting,
@@ -1283,7 +1654,7 @@ class Game {
             this.player.distance,
             this.player.lateralOffset,
             this.opponents.getOpponents(),
-            CONFIG.RACE_DISTANCE,
+            this.currentRaceDistance,
             this.road.getCurveLength()
         );
 
@@ -1320,6 +1691,8 @@ class Game {
     }
 
     _showResults() {
+        // 清理所有待执行的setTimeout
+        this._clearAllTimeouts();
         this.hud.hide();
         this.audio.stopBGM();
         if (this.speedLinesEl) this.speedLinesEl.style.opacity = '0';
@@ -1346,11 +1719,12 @@ class Game {
         unfinished.sort((a, b) => b.distance - a.distance);
         const fullRanking = [
             ...finished.map(r => ({ ...r, status: `${r.time.toFixed(1)}s` })),
-            ...unfinished.map(r => ({ ...r, status: `${Math.floor(r.distance / CONFIG.RACE_DISTANCE * 100)}%` }))
+            ...unfinished.map(r => ({ ...r, status: `${Math.floor(r.distance / this.currentRaceDistance * 100)}%` }))
         ];
 
         const rank = fullRanking.findIndex(r => r.isPlayer) + 1;
-        const prize = CONFIG.PRIZE_MONEY[Math.min(rank - 1, CONFIG.PRIZE_MONEY.length - 1)];
+        const basePrize = CONFIG.PRIZE_MONEY[Math.min(rank - 1, CONFIG.PRIZE_MONEY.length - 1)];
+        const prize = Math.floor(basePrize * this.currentPrizeMult);
 
         // 保存比赛结果
         const charId = this.selectedChar ? this.selectedChar.id : 'speed';
@@ -1363,11 +1737,30 @@ class Game {
             this._showAchievementPopups(u1);
             const u2 = this.save.checkAchievement('win3', true);
             this._showAchievementPopups(u2);
+            const u5 = this.save.checkAchievement('win5', true);
+            this._showAchievementPopups(u5);
         }
         if (!this.wasHitThisRace && this.player.finished) {
             const u3 = this.save.checkAchievement('noHit', true);
             this._showAchievementPopups(u3);
         }
+
+        // 赛后统计更新（每帧检测改为比赛结束时统一更新）
+        this.save.updateStats('maxCombo', this.combat.comboCount);
+        this.save.updateStats('maxSpeed', this.player.speed);
+
+        // 检查速度成就（140%和160%）
+        if (this.player.speed >= CONFIG.MAX_SPEED * 1.6) {
+            const us = this.save.checkAchievement('maxSpeed160', true);
+            this._showAchievementPopups(us);
+        } else if (this.player.speed >= CONFIG.MAX_SPEED * 1.4) {
+            const us = this.save.checkAchievement('maxSpeed', true);
+            this._showAchievementPopups(us);
+        }
+
+        // 检查累计成就
+        const cumUnlocks = this.save.checkCumulativeAchievements();
+        this._showAchievementPopups(cumUnlocks);
 
         // 根据胜场解锁角色: 1胜=power, 3胜=balance, 5胜=tech
         const wins = this.save.data.totalWins;

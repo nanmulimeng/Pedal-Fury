@@ -71,6 +71,11 @@ export class OpponentManager {
                 rubberBandFactor: 1.0,
                 wasAheadOfPlayer: false,
                 surgeTimer: 0,
+                // 疲劳系统
+                hitCount: 0,         // 被击中次数
+                fatigueTimer: 0,     // 疲劳持续时间
+                isFatigued: false,   // 是否处于疲劳状态
+                hitResetTimer: 0,    // 非疲劳状态击中计数重置计时器
             };
             moto.speed = profile.targetSpeed * 0.5;
 
@@ -78,7 +83,7 @@ export class OpponentManager {
         }
     }
 
-    update(dt, playerDistance, playerLateral, playerSpeed, camera) {
+    update(dt, playerDistance, playerLateral, playerSpeed, playerRank, camera, raceDistance = CONFIG.RACE_DISTANCE) {
         // 找到玩家后方最近的AI，给予额外追赶动力
         let closestBehind = null;
         let closestBehindDist = Infinity;
@@ -97,7 +102,7 @@ export class OpponentManager {
                 continue;
             }
 
-            this._updateAI(opp, dt, playerDistance, playerLateral, playerSpeed);
+            this._updateAI(opp, dt, playerDistance, playerLateral, playerSpeed, playerRank);
 
             // 最近追赶者额外加压：确保能追上
             if (opp === closestBehind && closestBehindDist < 50) {
@@ -110,13 +115,13 @@ export class OpponentManager {
             opp.update(dt, this.road, camera);
 
             // 检查是否到达终点
-            if (opp.distance >= CONFIG.RACE_DISTANCE) {
+            if (opp.distance >= raceDistance) {
                 opp.finished = true;
             }
         }
     }
 
-    _updateAI(opp, dt, playerDist, playerLateral, playerSpeed) {
+    _updateAI(opp, dt, playerDist, playerLateral, playerSpeed, playerRank) {
         const ai = opp.ai;
 
         // 减速debuff（被闪电击中）
@@ -127,6 +132,31 @@ export class OpponentManager {
             const meterPerSec = opp.speed / 3.6;
             opp.distance += meterPerSec * dt;
             return;
+        }
+
+        // 弹簧眩晕debuff（被弹簧弹飞）
+        if (opp.springStunTimer > 0) {
+            opp.springStunTimer -= dt;
+            // 强制保持低速，无法加速
+            const maxStunSpeed = ai.targetSpeed * CONFIG.SPRING_SPEED_MULT;
+            opp.speed = Math.min(opp.speed, maxStunSpeed);
+        }
+
+        // === 疲劳系统 ===
+        if (ai.isFatigued) {
+            ai.fatigueTimer -= dt;
+            if (ai.fatigueTimer <= 0) {
+                ai.isFatigued = false;
+                ai.hitCount = 0; // 重置击中计数
+            }
+        } else {
+            // 非疲劳状态：5秒后衰减击中计数
+            if (ai.hitCount > 0) {
+                ai.hitResetTimer -= dt;
+                if (ai.hitResetTimer <= 0) {
+                    ai.hitCount = 0;
+                }
+            }
         }
 
         const distDiff = opp.distance - playerDist; // 正=AI在前，负=AI在后
@@ -144,37 +174,59 @@ export class OpponentManager {
             ai.surgeTimer -= dt;
         }
 
-        // === 2. 非对称橡皮筋 ===
+        // === 2. 分层橡皮筋系统 ===
+        // 前3名玩家技术差距更明显，后3名受更多橡皮筋保护
+        let rubberBandStrength = 1.0;
+        if (playerRank <= 3) {
+            // 前3名：橡皮筋效果减半（技术差距更明显）
+            rubberBandStrength = 0.5;
+        } else if (playerRank >= 5) {
+            // 后2名：橡皮筋效果不变（更多保护）
+            rubberBandStrength = 1.0;
+        } else {
+            // 中间：略微减弱橡皮筋
+            rubberBandStrength = 0.75;
+        }
+
+        // 疲劳状态：额外减速10%
+        if (ai.isFatigued) {
+            rubberBandStrength *= 0.9;
+        }
+
+        let targetBand;
         if (isAhead) {
-            // AI在玩家前方：越远越慢，保证玩家能追上
-            if (distDiff > 80) {
-                ai.rubberBandFactor = 0.75;
-            } else if (distDiff > 40) {
-                ai.rubberBandFactor = 0.88;
-            } else {
-                ai.rubberBandFactor = THREE.MathUtils.lerp(ai.rubberBandFactor, 0.95, dt * 0.5);
-            }
+            // AI在玩家前方：越远越慢
+            const t = Math.min(distDiff / 100, 1);
+            const baseBand = THREE.MathUtils.lerp(0.98, 0.85, t);
+            targetBand = THREE.MathUtils.lerp(1.0, baseBand, rubberBandStrength);
         } else {
             // AI在玩家后方：距离越远追越快
-            ai.rubberBandFactor = THREE.MathUtils.lerp(ai.rubberBandFactor, 1.0, dt * 0.5);
+            const t = Math.min(Math.abs(distDiff) / 100, 1);
+            const baseBand = THREE.MathUtils.lerp(1.0, 1.08, t);
+            targetBand = THREE.MathUtils.lerp(1.0, baseBand, rubberBandStrength);
         }
+        ai.rubberBandFactor = THREE.MathUtils.lerp(ai.rubberBandFactor, targetBand, dt * 2);
 
         // === 3. 速度计算 ===
         let desiredSpeed = ai.targetSpeed * ai.rubberBandFactor;
 
         if (!isAhead) {
             // 核心追赶逻辑：距离成正比的超速追赶
-            // 落后0m=102%, 30m=106%, 60m=110%, 100m+=115%
             const behindDist = Math.abs(distDiff);
-            const catchUpRatio = 1.02 + (ai.chaseBonus || 0) + Math.min(behindDist / 250, 0.13);
+            const catchUpRatio = 1.02 + (ai.chaseBonus || 0) * 0.5 + Math.min(behindDist / 500, 0.06);
             const chaseSpd = playerSpeed * catchUpRatio;
             desiredSpeed = Math.max(desiredSpeed, chaseSpd);
         }
 
-        // 被超越冲刺：短暂强力加速试图反超
+        // 被超越冲刺：短暂加速试图反超
         if (ai.surgeTimer > 0) {
-            const surgeBoost = playerSpeed * (ai.surgeMultiplier || 1.1);
+            const surgeBoost = playerSpeed * (ai.surgeMultiplier || 1.05);
             desiredSpeed = Math.max(desiredSpeed, surgeBoost);
+        }
+
+        // 疲劳减速
+        if (ai.isFatigued) {
+            desiredSpeed *= 0.85;
         }
 
         // 自然波动
@@ -224,6 +276,17 @@ export class OpponentManager {
             } else {
                 ai.attackTimer = 1.5;
             }
+        }
+    }
+
+    // 当AI被击中时调用
+    onOpponentHit(opp) {
+        if (!opp || !opp.ai) return;
+        opp.ai.hitCount++;
+        opp.ai.hitResetTimer = 5; // 5秒后重置计数
+        if (opp.ai.hitCount >= 3 && !opp.ai.isFatigued) {
+            opp.ai.isFatigued = true;
+            opp.ai.fatigueTimer = 30; // 30秒疲劳
         }
     }
 

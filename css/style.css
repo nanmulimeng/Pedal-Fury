@@ -133,7 +133,7 @@ body {
 .menu-small-btn:hover { background: #777; transform: translateY(1px); box-shadow: 0 3px 0 #333; }
 
 /* ============ 角色选择 ============ */
-#char-select, #achievements-screen {
+#char-select, #achievements-screen, #mode-select {
     position: fixed;
     top: 0; left: 0;
     width: 100vw; height: 100vh;
@@ -227,6 +227,40 @@ body {
 .char-detail-name { font-size: 24px; font-weight: 900; color: #ffcc00; margin-bottom: 5px; }
 .char-detail-ult { font-size: 16px; color: #ff8800; margin-bottom: 3px; }
 .char-detail-desc { font-size: 14px; color: #ccc; }
+
+/* ============ 模式选择 ============ */
+.mode-select-title {
+    font-size: 42px;
+    font-weight: 900;
+    color: #ffcc00;
+    margin-bottom: 40px;
+    text-shadow: 3px 3px 0 #ff4444, 6px 6px 0 #000;
+    -webkit-text-stroke: 2px #000;
+    font-family: 'ZCOOL KuaiLe', cursive;
+}
+
+.mode-grid {
+    display: flex;
+    gap: 30px;
+    margin-bottom: 30px;
+}
+
+.mode-card {
+    width: 200px;
+    background: rgba(255,255,255,0.1);
+    border: 4px solid #555;
+    border-radius: 20px;
+    padding: 30px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+.mode-card:hover { border-color: #fff; transform: translateY(-8px) scale(1.05); }
+.mode-card.selected { border-color: #ffcc00; background: rgba(255,204,0,0.2); box-shadow: 0 0 30px rgba(255,204,0,0.4); }
+
+.mode-icon { font-size: 64px; margin-bottom: 15px; }
+.mode-name { font-size: 24px; font-weight: 900; color: #fff; margin-bottom: 10px; }
+.mode-desc { font-size: 14px; color: #aaa; line-height: 1.6; }
 
 .char-buttons { display: flex; gap: 20px; }
 .char-btn {
@@ -1017,4 +1051,100 @@ body {
         transparent 30%,
         black 70%
     );
+}
+
+/* ============ 新手教程 ============ */
+#tutorial-overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100vw; height: 100vh;
+    background: rgba(0, 0, 0, 0.92);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 200;
+    overflow-y: auto;
+    padding: 20px;
+}
+
+.tutorial-title {
+    font-size: 48px;
+    font-weight: 900;
+    color: #ffcc00;
+    text-shadow: 3px 3px 0 #ff4444, 6px 6px 0 #000;
+    -webkit-text-stroke: 2px #000;
+    font-family: 'ZCOOL KuaiLe', cursive;
+    margin-bottom: 30px;
+    animation: titlePulse 2s ease-in-out infinite;
+}
+
+.tutorial-content {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    max-width: 900px;
+    width: 100%;
+    margin-bottom: 30px;
+}
+
+.tutorial-section {
+    background: rgba(255,255,255,0.08);
+    border: 3px solid #555;
+    border-radius: 16px;
+    padding: 20px;
+}
+
+.tutorial-section-title {
+    font-size: 20px;
+    font-weight: 900;
+    color: #ffcc00;
+    margin-bottom: 15px;
+    text-shadow: 1px 1px 0 #000;
+}
+
+.tutorial-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    color: #ddd;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.tutorial-row .key {
+    display: inline-block;
+    background: #444;
+    border: 2px solid #666;
+    border-bottom: 4px solid #333;
+    border-radius: 6px;
+    padding: 4px 12px;
+    font-family: monospace;
+    font-weight: bold;
+    color: #fff;
+    min-width: 32px;
+    text-align: center;
+}
+
+.tutorial-btn {
+    padding: 18px 60px;
+    font-size: 28px;
+    font-weight: bold;
+    color: #fff;
+    background: #ff4444;
+    border: 4px solid #000;
+    border-radius: 16px;
+    cursor: pointer;
+    transition: all 0.1s;
+    letter-spacing: 3px;
+    box-shadow: 0 8px 0 #cc0000, 0 12px 20px rgba(0,0,0,0.4);
+    font-family: 'ZCOOL KuaiLe', cursive;
+    text-shadow: 2px 2px 0 #000;
+}
+
+.tutorial-btn:hover {
+    transform: translateY(2px);
+    box-shadow: 0 6px 0 #cc0000, 0 8px 15px rgba(0,0,0,0.4);
+    background: #ff6666;
 }

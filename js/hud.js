@@ -12,17 +12,21 @@ export class HUD {
         // 速度表
         this.speedEl = document.getElementById('speed-value');
         this.speedBar = document.getElementById('speed-bar');
+        this.speedPanel = this.speedEl ? this.speedEl.closest('.speed-panel') : null;
 
         // 血量条
         this.healthBar = document.getElementById('health-bar');
         this.healthText = document.getElementById('health-text');
+        this.healthPanel = this.healthBar ? this.healthBar.closest('.health-panel') : null;
 
         // 排名
         this.rankEl = document.getElementById('rank-value');
+        this.rankPanel = document.getElementById('rank-panel');
 
         // 进度
         this.progressBar = document.getElementById('progress-bar');
         this.progressText = document.getElementById('progress-text');
+        this.progressPanel = document.getElementById('progress-panel');
 
         // 消息
         this.messageEl = document.getElementById('message');
@@ -99,6 +103,12 @@ export class HUD {
             this._lastUpdate.progress = Math.floor(progress);
         }
 
+        // 高速时自动降低次要UI透明度（排名、进度），让玩家专注速度
+        const speedRatio = playerData.speed / playerData.maxSpeed;
+        const secondaryOpacity = speedRatio > 1.0 ? 0.3 : speedRatio > 0.8 ? 0.5 : 1.0;
+        if (this.rankPanel) this.rankPanel.style.opacity = secondaryOpacity;
+        if (this.progressPanel) this.progressPanel.style.opacity = secondaryOpacity;
+
         // 能量
         if (playerData.energy !== undefined) {
             const energyPercent = (playerData.energy / playerData.maxEnergy) * 100;
@@ -122,8 +132,10 @@ export class HUD {
             }
         }
 
-        // 护盾/磁铁状态指示
-        if (playerData.shieldTimer > 0) {
+        // 护盾/磁铁状态指示（同时存在时两者都显示）
+        if (playerData.shieldTimer > 0 && playerData.magnetTimer > 0) {
+            this.energyText.textContent = '🛡️🧲';
+        } else if (playerData.shieldTimer > 0) {
             this.energyText.textContent = '🛡️';
         } else if (playerData.magnetTimer > 0) {
             this.energyText.textContent = '🧲';

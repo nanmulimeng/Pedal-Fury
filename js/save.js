@@ -19,11 +19,24 @@ const DEFAULT_SAVE = {
         totalDrift: 0,
         itemsUsed: [],
     },
+    hasSeenTutorial: false, // 是否看过新手教程
 };
 
 export class SaveSystem {
     constructor() {
         this.data = this._load();
+        this._pendingSave = false; // 是否有待保存的数据
+        this._saveTimeout = null;  // 保存定时器
+        this._setupBeforeUnload(); // 页面关闭时保存
+    }
+
+    // 设置页面关闭时的保存
+    _setupBeforeUnload() {
+        window.addEventListener('beforeunload', () => {
+            if (this._pendingSave || this._saveTimeout) {
+                this._doSave();
+            }
+        });
     }
 
     _load() {
@@ -40,7 +53,25 @@ export class SaveSystem {
         return { ...DEFAULT_SAVE, stats: { ...DEFAULT_SAVE.stats } };
     }
 
-    save() {
+    // 延迟保存（防抖），避免每帧写入
+    save(immediate = false) {
+        if (this._saveTimeout) {
+            clearTimeout(this._saveTimeout);
+        }
+
+        if (immediate) {
+            this._doSave();
+        } else {
+            this._pendingSave = true;
+            this._saveTimeout = setTimeout(() => {
+                this._doSave();
+            }, 500); // 500ms防抖延迟
+        }
+    }
+
+    _doSave() {
+        this._pendingSave = false;
+        this._saveTimeout = null;
         try {
             localStorage.setItem(SAVE_KEY, JSON.stringify(this.data));
         } catch (e) {
@@ -58,17 +89,17 @@ export class SaveSystem {
         }
     }
 
-    // 添加金币
+    // 添加金币（立即保存）
     addCoins(amount) {
         this.data.coins += amount;
-        this.save();
+        this.save(true); // 立即保存
     }
 
-    // 解锁角色
+    // 解锁角色（立即保存）
     unlockChar(charId) {
         if (!this.data.unlockedChars.includes(charId)) {
             this.data.unlockedChars.push(charId);
-            this.save();
+            this.save(true); // 立即保存
             return true;
         }
         return false;
@@ -78,17 +109,17 @@ export class SaveSystem {
         return this.data.unlockedChars.includes(charId);
     }
 
-    // 选择角色
+    // 选择角色（延迟保存）
     selectChar(charId) {
         this.data.selectedChar = charId;
-        this.save();
+        this.save(); // 延迟保存
     }
 
     getSelectedChar() {
         return this.data.selectedChar;
     }
 
-    // 记录比赛结果
+    // 记录比赛结果（立即保存）
     recordRace(rank, time, charId) {
         this.data.totalRaces++;
         if (rank === 1) this.data.totalWins++;
@@ -100,7 +131,7 @@ export class SaveSystem {
         if (this.data.records.length > 20) {
             this.data.records = this.data.records.slice(-20);
         }
-        this.save();
+        this.save(true); // 立即保存
     }
 
     // 检查并解锁成就
@@ -108,29 +139,80 @@ export class SaveSystem {
         const mapping = {
             winFirst: () => this.data.totalWins >= 1,
             win3: () => this.data.totalWins >= 3,
+            win5: () => this.data.totalWins >= 5,
             combo5: () => value >= 5,
             combo10: () => value >= 10,
+            combo20: () => value >= 20,
             noHit: () => value === true,
             maxSpeed: () => value === true,
+            maxSpeed160: () => value === true,
             longDrift: () => value === true,
+            longDrift5: () => value >= 5,
             ultKO: () => value >= 2,
+            ultKO4: () => value >= 4,
             allItems: () => value === true,
             airTrick: () => value === true,
+            // 累计成就
+            totalKO10: () => this.data.stats.totalKO >= 10,
+            totalKO50: () => this.data.stats.totalKO >= 50,
+            totalKO100: () => this.data.stats.totalKO >= 100,
+            totalDrift10: () => this.data.stats.totalDrift >= 10,
+            totalDrift30: () => this.data.stats.totalDrift >= 30,
+            totalDrift100: () => this.data.stats.totalDrift >= 100,
+            play10: () => this.data.totalRaces >= 10,
+            play50: () => this.data.totalRaces >= 50,
         };
 
         const newUnlocks = [];
         for (const ach of ACHIEVEMENTS) {
+            // 分阶段成就检查：需要先解锁前一阶段
             if (this.data.achievements.includes(ach.id)) continue;
-            if (ach.condition === conditionId && mapping[conditionId] && mapping[conditionId]()) {
+            if (ach.condition !== conditionId) continue;
+            if (!mapping[conditionId]) continue;
+
+            // 检查分阶段成就的前置条件
+            if (ach.tiered && ach.tier > 1) {
+                const prevTierId = ach.id.replace(String(ach.tier), String(ach.tier - 1));
+                if (!this.data.achievements.includes(prevTierId)) continue;
+            }
+
+            if (mapping[conditionId]()) {
                 this.data.achievements.push(ach.id);
                 newUnlocks.push(ach);
             }
         }
-        if (newUnlocks.length > 0) this.save();
+        if (newUnlocks.length > 0) this.save(true); // 成就解锁立即保存
         return newUnlocks;
     }
 
-    // 更新统计（仅在值变化时保存，避免每帧写入）
+    // 检查累计成就（比赛结束后调用）
+    checkCumulativeAchievements() {
+        const newUnlocks = [];
+        const conditions = ['totalKO10', 'totalKO50', 'totalKO100', 'totalDrift10', 'totalDrift30', 'totalDrift100', 'play10', 'play50'];
+        for (const cond of conditions) {
+            const ach = ACHIEVEMENTS.find(a => a.condition === cond);
+            if (!ach || this.data.achievements.includes(ach.id)) continue;
+
+            const mapping = {
+                totalKO10: () => this.data.stats.totalKO >= 10,
+                totalKO50: () => this.data.stats.totalKO >= 50,
+                totalKO100: () => this.data.stats.totalKO >= 100,
+                totalDrift10: () => this.data.stats.totalDrift >= 10,
+                totalDrift30: () => this.data.stats.totalDrift >= 30,
+                totalDrift100: () => this.data.stats.totalDrift >= 100,
+                play10: () => this.data.totalRaces >= 10,
+                play50: () => this.data.totalRaces >= 50,
+            };
+            if (mapping[cond] && mapping[cond]()) {
+                this.data.achievements.push(ach.id);
+                newUnlocks.push(ach);
+            }
+        }
+        if (newUnlocks.length > 0) this.save(true); // 成就解锁立即保存
+        return newUnlocks;
+    }
+
+    // 更新统计（延迟保存）
     updateStats(key, value) {
         let changed = false;
         if (key === 'maxCombo' && value > this.data.stats.maxCombo) {
@@ -145,11 +227,15 @@ export class SaveSystem {
             this.data.stats.totalKO += value;
             changed = true;
         }
+        if (key === 'totalDrift' && value > 0) {
+            this.data.stats.totalDrift += value;
+            changed = true;
+        }
         if (key === 'itemUsed' && !this.data.stats.itemsUsed.includes(value)) {
             this.data.stats.itemsUsed.push(value);
             changed = true;
         }
-        if (changed) this.save();
+        if (changed) this.save(); // 延迟保存（500ms防抖）
     }
 
     getRecords() {
@@ -165,5 +251,16 @@ export class SaveSystem {
 
     resetItemsUsed() {
         this.data.stats.itemsUsed = [];
+    }
+
+    hasSeenTutorial() {
+        return this.data.hasSeenTutorial;
+    }
+
+    markTutorialSeen() {
+        if (!this.data.hasSeenTutorial) {
+            this.data.hasSeenTutorial = true;
+            this.save(); // 延迟保存
+        }
     }
 }

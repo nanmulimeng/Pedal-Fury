@@ -21,12 +21,14 @@ export class HazardSystem {
         this._createEnergyOrbs();
     }
 
-    // 辅助函数：创建带卡通描边的Mesh
+    // 辅助函数：创建带卡通描边的Mesh（克隆材质以避免污染）
     _createToonMesh(geometry, material) {
-        const mesh = new THREE.Mesh(geometry, material);
-        material.polygonOffset = true;
-        material.polygonOffsetFactor = 1;
-        material.polygonOffsetUnits = 1;
+        // 克隆材质以避免修改原始材质
+        const clonedMat = material.clone();
+        clonedMat.polygonOffset = true;
+        clonedMat.polygonOffsetFactor = 1;
+        clonedMat.polygonOffsetUnits = 1;
+        const mesh = new THREE.Mesh(geometry, clonedMat);
         const edgesGeo = new THREE.EdgesGeometry(geometry, 15);
         const edgesMat = new THREE.LineBasicMaterial({ color: 0x000000 });
         const edges = new THREE.LineSegments(edgesGeo, edgesMat);
@@ -186,8 +188,16 @@ export class HazardSystem {
             const startDist = 150 + (i / CONFIG.ROCK_COUNT) * (CONFIG.RACE_DISTANCE - 300);
             const mesh = this._createToonMesh(geo.clone(), mat.clone());
             // 稍微形变让它不那么完美圆
-            mesh.scale.set(1, 0.9, 1.1);
+            const scaleX = 1;
+            const scaleY = 0.9;
+            const scaleZ = 1.1;
+            mesh.scale.set(scaleX, scaleY, scaleZ);
             this.scene.add(mesh);
+
+            // 计算实际碰撞半径（基于缩放后的几何体）
+            const baseRadius = 1.2;
+            const maxScale = Math.max(scaleX, scaleZ);
+            const collisionRadius = baseRadius * maxScale;
 
             this.rocks.push({
                 mesh,
@@ -198,6 +208,8 @@ export class HazardSystem {
                 lateralDir: 1,
                 active: true,
                 resetTimer: 0,
+                collisionRadius, // 存储实际碰撞半径
+                collisionWidth: collisionRadius * 0.6, // 横向碰撞宽度
             });
         }
     }
@@ -397,8 +409,9 @@ export class HazardSystem {
     checkRock(distance, lateral) {
         for (const rock of this.rocks) {
             if (!rock.active) continue;
-            if (Math.abs(rock.distance - distance) < 2) {
-                if (Math.abs(rock.lateralOffset - lateral) < 0.3) {
+            // 使用实际碰撞半径而非固定阈值
+            if (Math.abs(rock.distance - distance) < rock.collisionRadius) {
+                if (Math.abs(rock.lateralOffset - lateral) < rock.collisionWidth) {
                     rock.active = false;
                     rock.resetTimer = 8;
                     return true;
@@ -434,5 +447,34 @@ export class HazardSystem {
             }
         }
         return false;
+    }
+
+    dispose() {
+        // 清理所有3D对象
+        for (const pad of this.boostPads) {
+            if (pad.mesh) this.scene.remove(pad.mesh);
+        }
+        for (const ramp of this.ramps) {
+            if (ramp.mesh) this.scene.remove(ramp.mesh);
+        }
+        for (const puddle of this.puddles) {
+            if (puddle.mesh) this.scene.remove(puddle.mesh);
+        }
+        for (const rock of this.rocks) {
+            if (rock.mesh) this.scene.remove(rock.mesh);
+        }
+        for (const hp of this.healthPacks) {
+            if (hp.mesh) this.scene.remove(hp.mesh);
+        }
+        for (const orb of this.energyOrbs) {
+            if (orb.mesh) this.scene.remove(orb.mesh);
+        }
+        // 清空数组
+        this.boostPads = [];
+        this.ramps = [];
+        this.puddles = [];
+        this.rocks = [];
+        this.healthPacks = [];
+        this.energyOrbs = [];
     }
 }

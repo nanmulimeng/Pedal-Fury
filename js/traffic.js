@@ -13,12 +13,14 @@ export class TrafficSystem {
     _createVehicles() {
         const colors = [0x4444aa, 0xaa4444, 0x44aa44, 0xaaaa44, 0xeeeeee, 0x222222];
 
-        // 辅助函数：创建带卡通描边的Mesh
+        // 辅助函数：创建带卡通描边的Mesh（克隆材质以避免污染）
         const createToonMesh = (geometry, material) => {
-            const mesh = new THREE.Mesh(geometry, material);
-            material.polygonOffset = true;
-            material.polygonOffsetFactor = 1;
-            material.polygonOffsetUnits = 1;
+            // 克隆材质以避免修改原始材质
+            const clonedMat = material.clone();
+            clonedMat.polygonOffset = true;
+            clonedMat.polygonOffsetFactor = 1;
+            clonedMat.polygonOffsetUnits = 1;
+            const mesh = new THREE.Mesh(geometry, clonedMat);
             const edgesGeo = new THREE.EdgesGeometry(geometry, 15);
             const edgesMat = new THREE.LineBasicMaterial({ color: 0x000000 });
             const edges = new THREE.LineSegments(edgesGeo, edgesMat);

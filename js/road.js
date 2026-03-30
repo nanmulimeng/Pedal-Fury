@@ -41,6 +41,16 @@ export class Road {
         this._generate();
     }
 
+    // 清理共享缓存（在创建新道路前调用）
+    static clearSharedCache() {
+        for (const m of _sharedMats.values()) m.dispose();
+        _sharedMats.clear();
+        for (const m of _sharedToonMats.values()) m.dispose();
+        _sharedToonMats.clear();
+        for (const g of _geoCache.values()) g.dispose();
+        _geoCache.clear();
+    }
+
     _generate() {
         this._createCurve();
         this._buildMinimapData();
@@ -305,12 +315,14 @@ export class Road {
         this.scene.fog = new THREE.Fog(0x87CEEB, 80, 400);
     }
 
-    // 辅助函数：创建带卡通描边的Mesh（使用共享材质）
+    // 辅助函数：创建带卡通描边的Mesh（克隆材质以避免污染共享材质）
     _createToonMesh(geometry, material) {
-        const mesh = new THREE.Mesh(geometry, material);
-        material.polygonOffset = true;
-        material.polygonOffsetFactor = 1;
-        material.polygonOffsetUnits = 1;
+        // 克隆材质以避免修改共享材质
+        const clonedMat = material.clone();
+        clonedMat.polygonOffset = true;
+        clonedMat.polygonOffsetFactor = 1;
+        clonedMat.polygonOffsetUnits = 1;
+        const mesh = new THREE.Mesh(geometry, clonedMat);
         const edgesGeo = new THREE.EdgesGeometry(geometry, 15);
         const edgesMat = getSharedMat(0x000000); // 共享黑色描边
         const edges = new THREE.LineSegments(edgesGeo, edgesMat);

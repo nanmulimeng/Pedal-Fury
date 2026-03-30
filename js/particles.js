@@ -161,6 +161,57 @@ export class ParticleSystem {
         }
     }
 
+    // 冲击波效果（弹簧道具使用）
+    emitShockwave(position, color = 0xff8800) {
+        // 环形扩散粒子
+        for (let ring = 0; ring < 3; ring++) {
+            const radius = 0.5 + ring * 0.5;
+            const particleCount = 20 + ring * 10;
+            for (let i = 0; i < particleCount; i++) {
+                const angle = (i / particleCount) * Math.PI * 2;
+                const x = Math.cos(angle) * radius;
+                const z = Math.sin(angle) * radius;
+                this._spawn({
+                    position: position.clone().add(new THREE.Vector3(x, 0.2 + ring * 0.3, z)),
+                    velocity: new THREE.Vector3(x * 3, Math.random() * 2, z * 3),
+                    color: color,
+                    size: 0.15 + Math.random() * 0.1,
+                    life: 0.4 + Math.random() * 0.3,
+                    gravity: -2,
+                });
+            }
+        }
+        // 中心爆发粒子
+        for (let i = 0; i < 30; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 5 + Math.random() * 5;
+            this._spawn({
+                position: position.clone().add(new THREE.Vector3(0, 0.5, 0)),
+                velocity: new THREE.Vector3(Math.cos(angle) * speed, 3 + Math.random() * 4, Math.sin(angle) * speed),
+                color: 0xffffaa,
+                size: 0.1 + Math.random() * 0.15,
+                life: 0.3 + Math.random() * 0.3,
+                gravity: -8,
+            });
+        }
+    }
+
+    // 单点火花效果
+    emitSpark(position, color = 0xffaa00) {
+        for (let i = 0; i < 8; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 3 + Math.random() * 4;
+            this._spawn({
+                position: position.clone().add(new THREE.Vector3(0, 0.8, 0)),
+                velocity: new THREE.Vector3(Math.cos(angle) * speed, 2 + Math.random() * 3, Math.sin(angle) * speed),
+                color: color,
+                size: 0.08 + Math.random() * 0.08,
+                life: 0.2 + Math.random() * 0.2,
+                gravity: -6,
+            });
+        }
+    }
+
     dispose() {
         for (const p of pool) this.scene.remove(p.mesh);
         pool.length = 0;
