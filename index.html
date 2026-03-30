@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>暴力单车 - Pedal Fury</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div id="game-container">
+        <!-- 速度线效果 -->
+        <div id="speed-lines"></div>
+
+        <!-- 主菜单 -->
+        <div id="menu-screen">
+            <div class="menu-title">暴力单车</div>
+            <div class="menu-subtitle">PEDAL FURY</div>
+            <div class="menu-stats" id="menu-stats"></div>
+            <button id="start-btn">选择角色</button>
+            <div class="menu-controls">
+                <span>W</span> / <span>↑</span> 加速 &nbsp;
+                <span>S</span> / <span>↓</span> 刹车/漂移 &nbsp;
+                <span>A</span> / <span>←</span> 左 &nbsp;
+                <span>D</span> / <span>→</span> 右<br>
+                <span>Q</span>/<span>J</span> 左拳 &nbsp;
+                <span>E</span>/<span>K</span> 右拳 &nbsp;
+                <span>R</span> 大招 &nbsp;
+                <span>Shift</span> 冲刺 &nbsp;
+                <span>F</span>/<span>空格</span> 道具
+            </div>
+            <button id="achievements-btn" class="menu-small-btn">🏆 成就</button>
+        </div>
+
+        <!-- 角色选择界面 -->
+        <div id="char-select" style="display:none">
+            <div class="char-select-title">选择角色</div>
+            <div class="char-grid" id="char-grid"></div>
+            <div class="char-detail" id="char-detail"></div>
+            <div class="char-buttons">
+                <button id="char-back-btn" class="char-btn">返回</button>
+                <button id="char-confirm-btn" class="char-btn char-btn-go">开始比赛!</button>
+            </div>
+        </div>
+
+        <!-- 成就界面 -->
+        <div id="achievements-screen" style="display:none">
+            <div class="ach-title">🏆 成就大厅</div>
+            <div class="ach-grid" id="ach-grid"></div>
+            <button id="ach-back-btn" class="char-btn">返回</button>
+        </div>
+
+        <!-- 倒计时 -->
+        <div id="countdown-overlay">
+            <div id="countdown-number">3</div>
+        </div>
+
+        <!-- HUD -->
+        <div id="hud">
+            <!-- 血量 -->
+            <div class="health-panel">
+                <div class="health-label">HP</div>
+                <div class="health-bar-bg">
+                    <div id="health-bar"></div>
+                </div>
+                <div id="health-text">100</div>
+            </div>
+
+            <!-- 排名 -->
+            <div class="rank-panel">
+                <div class="rank-label">排名</div>
+                <div id="rank-value">1</div>
+                <div class="rank-total">/ 6</div>
+            </div>
+
+            <!-- 进度 -->
+            <div class="progress-panel">
+                <div class="progress-bar-bg">
+                    <div id="progress-bar"></div>
+                </div>
+                <div id="progress-text">0%</div>
+            </div>
+
+            <!-- 速度 -->
+            <div class="speed-panel">
+                <div class="speed-number" id="speed-value">0</div>
+                <div class="speed-unit">KM/H</div>
+                <div class="speed-bar-bg">
+                    <div id="speed-bar"></div>
+                </div>
+            </div>
+
+            <!-- 小地图 -->
+            <div class="minimap-panel">
+                <canvas id="minimap" width="160" height="160"></canvas>
+            </div>
+
+            <!-- 能量条 -->
+            <div class="energy-panel">
+                <div class="energy-label">⚡</div>
+                <div class="energy-bar-bg">
+                    <div id="energy-bar"></div>
+                </div>
+                <div id="energy-text">0</div>
+            </div>
+
+            <!-- 道具栏 -->
+            <div class="item-panel">
+                <div class="item-label">道具</div>
+                <div id="item-slot" class="item-slot-empty">-</div>
+            </div>
+
+            <!-- 连击计数 -->
+            <div id="combo-display"></div>
+
+            <!-- 事件横幅 -->
+            <div id="event-banner"></div>
+
+            <!-- 蓄力条 -->
+            <div id="charge-bar-container">
+                <div id="charge-bar"></div>
+            </div>
+
+            <!-- 尾流提示 -->
+            <div id="draft-indicator">🌀 尾流加速!</div>
+
+            <!-- 消息 -->
+            <div id="message"></div>
+            <div id="hit-indicator"></div>
+
+            <!-- 受击闪屏 -->
+            <div id="hit-flash"></div>
+            <!-- 命中闪屏 -->
+            <div id="deal-flash"></div>
+            <!-- 冲刺闪屏 -->
+            <div id="boost-flash"></div>
+
+            <!-- 大招就绪提示 -->
+            <div id="ult-ready" style="display:none">大招就绪! 按R释放</div>
+
+            <!-- 成就解锁通知 -->
+            <div id="achievement-popup" style="display:none"></div>
+
+            <!-- 漂移提示 -->
+            <div id="drift-indicator" style="display:none">🌀 漂移中!</div>
+
+            <!-- 操作提示 -->
+            <div class="controls-hint">
+                Q/J 左拳 | E/K 右拳 | 长按蓄力 | R 大招 | Shift 冲刺 | S+转向 漂移<br>
+                加速带·跳台(空中按Q/E特技)·血包·躲避滚石和水坑！
+            </div>
+        </div>
+
+        <!-- 结算界面 -->
+        <div id="result-screen">
+            <div class="result-title">🏁 比赛结束</div>
+            <div id="result-rank"></div>
+            <div id="result-time"></div>
+            <div id="result-prize"></div>
+            <div id="leaderboard"></div>
+            <div id="result-achievements"></div>
+            <div id="result-coins"></div>
+            <button id="restart-btn">再来一局</button>
+        </div>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+        }
+    }
+    </script>
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>
